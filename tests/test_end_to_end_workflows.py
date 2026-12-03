@@ -379,3 +379,41 @@ def test_e2e_telemetry_and_monitoring(tmp_path):
             server.close()
 
     run_async(_test())
+
+
+def test_e2e_tools_endpoints_and_malformed_requests(tmp_path):
+    """Verify /api/tools, /api/tools/execute routes and 400 handling for malformed JSON."""
+    async def _test():
+        server = GliaCoreServer(
+            db_path=str(tmp_path / "store.db"),
+            memory_db_path=str(tmp_path / "mem.db")
+        )
+        client = TestClient(TestServer(server.app))
+        await client.start_server()
+        try:
+            list_resp = await client.get("/api/tools")
+            assert list_resp.status == 200
+            list_data = await list_resp.json()
+            tool_names = [t["name"] for t in list_data["tools"]]
+            assert "math_solve" in tool_names
+            assert "datetime_now" in tool_names
+
+            exec_resp = await client.post("/api/tools/execute", json={
+                "name": "math_solve",
+                "arguments": {"expression": "Calculate 6 * 7"}
+            })
+            assert exec_resp.status == 200
+            exec_data = await exec_resp.json()
+            assert exec_data["success"] is True
+            assert exec_data["result"]["numeric"] == 42.0
+
+            bad_chat = await client.post("/api/chat", json={"prompt": None})
+            assert bad_chat.status == 400
+
+            bad_stream = await client.post("/api/chat/stream", json=["not-an-object"])
+            assert bad_stream.status == 400
+        finally:
+            await client.close()
+            server.close()
+
+    run_async(_test())

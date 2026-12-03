@@ -219,3 +219,22 @@ def test_neuron_legacy_mcp_compatibility():
         assert len(tools) >= 7
     finally:
         server.close()
+
+
+def test_mcp_malformed_requests_return_jsonrpc_errors():
+    """Verify malformed JSON-RPC payloads return structured errors rather than raising."""
+    server = GliaCoreMCPServer()
+    try:
+        resp_non_obj = server.handle_request([])
+        assert resp_non_obj["error"]["code"] == -32600
+
+        resp_bad_args = server.handle_request({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": "gliacore_reflex_scan", "arguments": ["bad"]}
+        })
+        assert resp_bad_args["id"] == 7
+        assert resp_bad_args["error"]["code"] == -32602
+    finally:
+        server.close()

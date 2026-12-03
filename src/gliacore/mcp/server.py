@@ -233,9 +233,20 @@ class GliaCoreMCPServer:
         Process a single JSON-RPC 2.0 MCP request and return the JSON-RPC response dict.
         Returns None for notifications (requests without an 'id').
         """
+        if not isinstance(req, dict):
+            return JSONRPCResponse(
+                id=None,
+                error={"code": -32600, "message": "Invalid Request: expected JSON object"}
+            ).to_dict()
+
         req_id = req.get("id")
         method = req.get("method")
-        params = req.get("params", {})
+        params = req.get("params") or {}
+        if not isinstance(params, dict):
+            return JSONRPCResponse(
+                id=req_id,
+                error={"code": INVALID_PARAMS, "message": "Invalid params: expected object"}
+            ).to_dict()
 
         # Handle notifications (no response expected)
         if req_id is None and method == "notifications/initialized":
@@ -272,7 +283,14 @@ class GliaCoreMCPServer:
         # 4. tools/call
         if method == "tools/call":
             tool_name = params.get("name")
-            tool_args = params.get("arguments", {})
+            tool_args = params.get("arguments")
+            if tool_args is None:
+                tool_args = {}
+            if not isinstance(tool_args, dict):
+                return JSONRPCResponse(
+                    id=req_id,
+                    error={"code": INVALID_PARAMS, "message": "Tool arguments must be an object."}
+                ).to_dict()
 
             if tool_name not in self._tools:
                 return JSONRPCResponse(

@@ -27,6 +27,8 @@ def test_streaming_event_sequence():
         assert done_event["status"] in ["SUCCESS", "VERIFIED", "UNVERIFIED"]
         assert "results" in done_event
         assert "task_id" in done_event
+        assert core.router.total_routing_decisions == 1
+        assert core.reflex_neuron.total_invocations == 1
     finally:
         core.close()
 

@@ -154,6 +154,25 @@ class KnowledgeStorage:
                     (task_id, prompt, category, plan, output, status, latency_ms)
                 )
 
+    def get_task_history(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Thread-safe retrieval of recent task execution history."""
+        with self._lock:
+            cursor = self.conn.execute(
+                "SELECT task_id, prompt, category, verification_status, latency_ms, created_at FROM task_history ORDER BY created_at DESC LIMIT ?",
+                (limit,)
+            )
+            return [
+                {
+                    "task_id": r[0],
+                    "prompt": r[1],
+                    "category": r[2],
+                    "status": r[3],
+                    "latency_ms": r[4],
+                    "created_at": r[5],
+                }
+                for r in cursor.fetchall()
+            ]
+
     def close(self) -> None:
         """Close database connection safely."""
         with self._lock:

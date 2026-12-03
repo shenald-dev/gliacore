@@ -214,112 +214,102 @@ class NeuralCore:
                     "output": planner_res["result"]
                 })
 
-            # Stage 5: Selective Specialist Execution via Synapses
-            intermediate_artifacts: List[Dict[str, Any]] = []
-            raw_specialist_output: Dict[str, Any] = {}
+            # Stage 5-8: Specialist Execution, Reasoning, Consensus & Consolidation
+            return self._execute_after_planning(
+                prompt=prompt,
+                task_id=task_id,
+                session_id=session_id,
+                category=category,
+                route_decision=route_decision,
+                working_mem=working_mem,
+                planner_res=planner_res,
+                execution_timeline=execution_timeline,
+                start_time=start_time,
+                mem_stats=mem_stats,
+            )
 
-            # Execute Math Neuron if selected by router
-            if "neuron_math_01" in route_decision.required_neurons:
-                t0 = time.perf_counter()
-                math_res = self.math_neuron.run({"prompt": prompt})
-                math_verif = self.verifier.verify_artifact("math", math_res["result"])
-                t_math = round((time.perf_counter() - t0) * 1000, 2)
+    def _execute_after_planning(
+        self,
+        *,
+        prompt: str,
+        task_id: str,
+        session_id: Optional[str],
+        category: str,
+        route_decision: Any,
+        working_mem: WorkingMemory,
+        planner_res: Optional[Dict[str, Any]],
+        execution_timeline: List[Dict[str, Any]],
+        start_time: float,
+        mem_stats: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Execute specialist neurons, reasoning reflection, consensus, and memory consolidation."""
+        # Stage 5: Selective Specialist Execution via Synapses
+        intermediate_artifacts: List[Dict[str, Any]] = []
+        raw_specialist_output: Dict[str, Any] = {}
 
-                working_mem.add_artifact(
-                    artifact_id="art_math",
-                    source_neuron=self.math_neuron.neuron_id,
-                    data_type="math",
-                    content=math_res["result"],
-                    confidence=math_verif["confidence"]
+        # Execute Math Neuron if selected by router
+        if "neuron_math_01" in route_decision.required_neurons:
+            t0 = time.perf_counter()
+            math_res = self.math_neuron.run({"prompt": prompt})
+            math_verif = self.verifier.verify_artifact("math", math_res["result"])
+            t_math = round((time.perf_counter() - t0) * 1000, 2)
+
+            working_mem.add_artifact(
+                artifact_id="art_math",
+                source_neuron=self.math_neuron.neuron_id,
+                data_type="math",
+                content=math_res["result"],
+                confidence=math_verif["confidence"]
+            )
+            intermediate_artifacts.append(math_verif)
+            raw_specialist_output["math"] = math_res["result"]
+
+            execution_timeline.append({
+                "stage": "Mathematical Reasoning (SymPy)",
+                "neuron": self.math_neuron.neuron_id,
+                "state": "completed" if math_verif["verified"] else "failed",
+                "duration_ms": t_math,
+                "output": math_res["result"]
+            })
+
+        # Execute Coder Neuron if selected by router
+        if "neuron_coder_01" in route_decision.required_neurons:
+            t0 = time.perf_counter()
+            code_res = self.coder_neuron.run({"prompt": prompt, "run_tests": True})
+            code_verif = self.verifier.verify_artifact("code", code_res["result"])
+            t_code = round((time.perf_counter() - t0) * 1000, 2)
+
+            working_mem.add_artifact(
+                artifact_id="art_code",
+                source_neuron=self.coder_neuron.neuron_id,
+                data_type="code",
+                content=code_res["result"],
+                confidence=code_verif["confidence"]
+            )
+            intermediate_artifacts.append(code_verif)
+            raw_specialist_output["code"] = code_res["result"]
+
+            execution_timeline.append({
+                "stage": "Code Synthesis & AST Validation",
+                "neuron": self.coder_neuron.neuron_id,
+                "state": "completed" if code_verif["verified"] else "failed",
+                "duration_ms": t_code,
+                "output": {"syntax_valid": code_res["result"].get("syntax_valid")}
+            })
+
+        # GPU-Accelerated Synthesis & Explanation Layer
+        if self.model_runner.is_real_weights and "reasoning" not in raw_specialist_output:
+            t0 = time.perf_counter()
+            if "math" in raw_specialist_output:
+                m = raw_specialist_output["math"]
+                calc_val = m.get("result", {}).get("numeric", m.get("result", {}).get("exact", m.get("result", {}).get("solutions")))
+                math_expl_prompt = (
+                    f"Explain this mathematical problem and step-by-step derivation concisely:\n"
+                    f"Problem: {prompt}\n"
+                    f"Exact Verified Result: {calc_val}\n"
+                    f"Provide the step-by-step mathematical reasoning."
                 )
-                intermediate_artifacts.append(math_verif)
-                raw_specialist_output["math"] = math_res["result"]
-
-                execution_timeline.append({
-                    "stage": "Mathematical Reasoning (SymPy)",
-                    "neuron": self.math_neuron.neuron_id,
-                    "state": "completed" if math_verif["verified"] else "failed",
-                    "duration_ms": t_math,
-                    "output": math_res["result"]
-                })
-
-            # Execute Coder Neuron if selected by router
-            if "neuron_coder_01" in route_decision.required_neurons:
-                t0 = time.perf_counter()
-                code_res = self.coder_neuron.run({"prompt": prompt, "run_tests": True})
-                code_verif = self.verifier.verify_artifact("code", code_res["result"])
-                t_code = round((time.perf_counter() - t0) * 1000, 2)
-
-                working_mem.add_artifact(
-                    artifact_id="art_code",
-                    source_neuron=self.coder_neuron.neuron_id,
-                    data_type="code",
-                    content=code_res["result"],
-                    confidence=code_verif["confidence"]
-                )
-                intermediate_artifacts.append(code_verif)
-                raw_specialist_output["code"] = code_res["result"]
-
-                execution_timeline.append({
-                    "stage": "Code Synthesis & AST Validation",
-                    "neuron": self.coder_neuron.neuron_id,
-                    "state": "completed" if code_verif["verified"] else "failed",
-                    "duration_ms": t_code,
-                    "output": {"syntax_valid": code_res["result"].get("syntax_valid")}
-                })
-
-            # GPU-Accelerated Synthesis & Explanation Layer
-            if self.model_runner.is_real_weights and "reasoning" not in raw_specialist_output:
-                t0 = time.perf_counter()
-                if "math" in raw_specialist_output:
-                    m = raw_specialist_output["math"]
-                    calc_val = m.get("result", {}).get("numeric", m.get("result", {}).get("exact", m.get("result", {}).get("solutions")))
-                    math_expl_prompt = (
-                        f"Explain this mathematical problem and step-by-step derivation concisely:\n"
-                        f"Problem: {prompt}\n"
-                        f"Exact Verified Result: {calc_val}\n"
-                        f"Provide the step-by-step mathematical reasoning."
-                    )
-                    gen_res = self.model_runner.generate(math_expl_prompt, max_new_tokens=256)
-                    t_gen = round((time.perf_counter() - t0) * 1000, 2)
-                    raw_specialist_output["reasoning"] = {
-                        "text": gen_res["text"],
-                        "mode": gen_res["mode"],
-                        "tokens": gen_res["tokens_generated"]
-                    }
-                    execution_timeline.append({
-                        "stage": "GPU Mathematical Derivation & Explanation",
-                        "neuron": "model_runner",
-                        "state": "completed",
-                        "duration_ms": t_gen,
-                        "output": {"mode": gen_res["mode"], "tokens": gen_res["tokens_generated"]}
-                    })
-                elif "code" in raw_specialist_output:
-                    c = raw_specialist_output["code"]
-                    code_text = c.get("synthesized_code", "")
-                    code_expl_prompt = (
-                        f"Provide a brief 2-3 sentence overview of this implementation, including its time and space complexity:\n"
-                        f"```python\n{code_text[:350]}\n```"
-                    )
-                    gen_res = self.model_runner.generate(code_expl_prompt, max_new_tokens=256)
-                    t_gen = round((time.perf_counter() - t0) * 1000, 2)
-                    raw_specialist_output["reasoning"] = {
-                        "text": gen_res["text"],
-                        "mode": gen_res["mode"],
-                        "tokens": gen_res["tokens_generated"]
-                    }
-                    execution_timeline.append({
-                        "stage": "GPU Code Explanation & Complexity",
-                        "neuron": "model_runner",
-                        "state": "completed",
-                        "duration_ms": t_gen,
-                        "output": {"mode": gen_res["mode"], "tokens": gen_res["tokens_generated"]}
-                    })
-
-            # General reasoning / Model generation fallback
-            if category in ["REASONING", "KNOWLEDGE", "PLANNING"] or not raw_specialist_output:
-                t0 = time.perf_counter()
-                gen_res = self.model_runner.generate(prompt)
+                gen_res = self.model_runner.generate(math_expl_prompt, max_new_tokens=256)
                 t_gen = round((time.perf_counter() - t0) * 1000, 2)
                 raw_specialist_output["reasoning"] = {
                     "text": gen_res["text"],
@@ -327,114 +317,151 @@ class NeuralCore:
                     "tokens": gen_res["tokens_generated"]
                 }
                 execution_timeline.append({
-                    "stage": "Foundation Model Inference",
+                    "stage": "GPU Mathematical Derivation & Explanation",
+                    "neuron": "model_runner",
+                    "state": "completed",
+                    "duration_ms": t_gen,
+                    "output": {"mode": gen_res["mode"], "tokens": gen_res["tokens_generated"]}
+                })
+            elif "code" in raw_specialist_output:
+                c = raw_specialist_output["code"]
+                code_text = c.get("synthesized_code", "")
+                code_expl_prompt = (
+                    f"Provide a brief 2-3 sentence overview of this implementation, including its time and space complexity:\n"
+                    f"```python\n{code_text[:350]}\n```"
+                )
+                gen_res = self.model_runner.generate(code_expl_prompt, max_new_tokens=256)
+                t_gen = round((time.perf_counter() - t0) * 1000, 2)
+                raw_specialist_output["reasoning"] = {
+                    "text": gen_res["text"],
+                    "mode": gen_res["mode"],
+                    "tokens": gen_res["tokens_generated"]
+                }
+                execution_timeline.append({
+                    "stage": "GPU Code Explanation & Complexity",
                     "neuron": "model_runner",
                     "state": "completed",
                     "duration_ms": t_gen,
                     "output": {"mode": gen_res["mode"], "tokens": gen_res["tokens_generated"]}
                 })
 
-            # Stage 6: Advanced Multi-Stage Reasoning & Reflection (Generate-and-Verify)
+        # General reasoning / Model generation fallback
+        if category in ["REASONING", "KNOWLEDGE", "PLANNING"] or not raw_specialist_output:
             t0 = time.perf_counter()
-            reasoning_eval = self.reasoning_engine.reason_and_verify(
-                prompt=prompt,
-                category=category,
-                task_id=task_id,
-                initial_results=raw_specialist_output
-            )
-            t_reason = round((time.perf_counter() - t0) * 1000, 2)
-
-            if reasoning_eval.reflection_attempts > 0:
-                execution_timeline.append({
-                    "stage": "Cognitive Reflection & Self-Repair",
-                    "neuron": "reasoning_engine",
-                    "state": "completed",
-                    "duration_ms": t_reason,
-                    "output": {
-                        "reflection_attempts": reasoning_eval.reflection_attempts,
-                        "error_corrections": reasoning_eval.error_corrections
-                    }
-                })
-
-            # Stage 7: Consensus Verification (Only when required)
-            consensus_score = reasoning_eval.confidence_score
-            has_contradiction = not reasoning_eval.verified
-
-            if route_decision.requires_consensus:
-                t0 = time.perf_counter()
-                consensus_check = self.verifier.detect_contradictions(intermediate_artifacts)
-                t_consensus = round((time.perf_counter() - t0) * 1000, 2)
-                consensus_score = min(consensus_score, consensus_check["consensus_score"])
-                has_contradiction = has_contradiction or consensus_check["contradiction_detected"]
-
-                execution_timeline.append({
-                    "stage": "Consensus & Contradiction Verification",
-                    "neuron": "verification_engine",
-                    "state": "completed" if not has_contradiction else "warning",
-                    "duration_ms": t_consensus,
-                    "output": consensus_check
-                })
-
-            total_elapsed_ms = (time.perf_counter() - start_time) * 1000
-            self.task_latencies.append(total_elapsed_ms)
-            self.total_completed_tasks += 1
-
-            # Stage 8: Experience Consolidation & Self-Improvement Telemetry
-            status_str = "SUCCESS" if not has_contradiction else "VERIFICATION_WARNING"
-            
-            # Store validated experience in Episodic Memory
-            self.memory.store(
-                tier="episodic",
-                title=f"Task: {prompt[:40]}",
-                content=json.dumps({"prompt": prompt, "results": reasoning_eval.synthesis}),
-                tags=[category, route_decision.difficulty.value],
-                reliability=consensus_score,
-                metadata={"task_id": task_id, "duration_ms": total_elapsed_ms}
-            )
-
-            # Record in Long-term task history
-            plan_summary = str(planner_res["result"].get("stages", [])) if planner_res else "Direct Routing"
-            self.storage.record_task_history(
-                task_id=task_id,
-                prompt=prompt,
-                category=category,
-                plan=plan_summary,
-                output=str(reasoning_eval.synthesis),
-                status=status_str,
-                latency_ms=total_elapsed_ms
-            )
-
-            # Log to Self-Improvement Engine
-            self.self_improvement.observe_task(
-                task_id=task_id,
-                category=category,
-                difficulty=route_decision.difficulty.value,
-                selected_neurons=route_decision.required_neurons,
-                duration_ms=total_elapsed_ms,
-                verification_status=status_str,
-                consensus_score=consensus_score,
-                reflection_attempts=reasoning_eval.reflection_attempts
-            )
-
-            # Formulate Final Result
-            synthesis = {
-                "task_id": task_id,
-                "session_id": session_id,
-                "status": status_str,
-                "category": category,
-                "difficulty": route_decision.difficulty.value,
-                "difficulty_score": route_decision.difficulty_score,
-                "consensus_score": consensus_score,
-                "results": reasoning_eval.synthesis,
-                "reflection_repairs": reasoning_eval.error_corrections,
-                "execution_timeline": execution_timeline,
-                "working_memory": working_mem.summary(),
-                "synapse_telemetry": self.synapse_bus.get_telemetry(),
-                "hardware_telemetry": mem_stats,
-                "total_latency_ms": round(total_elapsed_ms, 2)
+            gen_res = self.model_runner.generate(prompt)
+            t_gen = round((time.perf_counter() - t0) * 1000, 2)
+            raw_specialist_output["reasoning"] = {
+                "text": gen_res["text"],
+                "mode": gen_res["mode"],
+                "tokens": gen_res["tokens_generated"]
             }
+            execution_timeline.append({
+                "stage": "Foundation Model Inference",
+                "neuron": "model_runner",
+                "state": "completed",
+                "duration_ms": t_gen,
+                "output": {"mode": gen_res["mode"], "tokens": gen_res["tokens_generated"]}
+            })
 
-            return synthesis
+        # Stage 6: Advanced Multi-Stage Reasoning & Reflection (Generate-and-Verify)
+        t0 = time.perf_counter()
+        reasoning_eval = self.reasoning_engine.reason_and_verify(
+            prompt=prompt,
+            category=category,
+            task_id=task_id,
+            initial_results=raw_specialist_output
+        )
+        t_reason = round((time.perf_counter() - t0) * 1000, 2)
+
+        if reasoning_eval.reflection_attempts > 0:
+            execution_timeline.append({
+                "stage": "Cognitive Reflection & Self-Repair",
+                "neuron": "reasoning_engine",
+                "state": "completed",
+                "duration_ms": t_reason,
+                "output": {
+                    "reflection_attempts": reasoning_eval.reflection_attempts,
+                    "error_corrections": reasoning_eval.error_corrections
+                }
+            })
+
+        # Stage 7: Consensus Verification (Only when required)
+        consensus_score = reasoning_eval.confidence_score
+        has_contradiction = not reasoning_eval.verified
+
+        if route_decision.requires_consensus:
+            t0 = time.perf_counter()
+            consensus_check = self.verifier.detect_contradictions(intermediate_artifacts)
+            t_consensus = round((time.perf_counter() - t0) * 1000, 2)
+            consensus_score = min(consensus_score, consensus_check["consensus_score"])
+            has_contradiction = has_contradiction or consensus_check["contradiction_detected"]
+
+            execution_timeline.append({
+                "stage": "Consensus & Contradiction Verification",
+                "neuron": "verification_engine",
+                "state": "completed" if not has_contradiction else "warning",
+                "duration_ms": t_consensus,
+                "output": consensus_check
+            })
+
+        total_elapsed_ms = (time.perf_counter() - start_time) * 1000
+        self.task_latencies.append(total_elapsed_ms)
+        self.total_completed_tasks += 1
+
+        # Stage 8: Experience Consolidation & Self-Improvement Telemetry
+        status_str = "SUCCESS" if not has_contradiction else "VERIFICATION_WARNING"
+
+        # Store validated experience in Episodic Memory
+        self.memory.store(
+            tier="episodic",
+            title=f"Task: {prompt[:40]}",
+            content=json.dumps({"prompt": prompt, "results": reasoning_eval.synthesis}),
+            tags=[category, route_decision.difficulty.value],
+            reliability=consensus_score,
+            metadata={"task_id": task_id, "duration_ms": total_elapsed_ms}
+        )
+
+        # Record in Long-term task history
+        plan_summary = str(planner_res["result"].get("stages", [])) if planner_res else "Direct Routing"
+        self.storage.record_task_history(
+            task_id=task_id,
+            prompt=prompt,
+            category=category,
+            plan=plan_summary,
+            output=str(reasoning_eval.synthesis),
+            status=status_str,
+            latency_ms=total_elapsed_ms
+        )
+
+        # Log to Self-Improvement Engine
+        self.self_improvement.observe_task(
+            task_id=task_id,
+            category=category,
+            difficulty=route_decision.difficulty.value,
+            selected_neurons=route_decision.required_neurons,
+            duration_ms=total_elapsed_ms,
+            verification_status=status_str,
+            consensus_score=consensus_score,
+            reflection_attempts=reasoning_eval.reflection_attempts
+        )
+
+        # Formulate Final Result
+        return {
+            "task_id": task_id,
+            "session_id": session_id,
+            "status": status_str,
+            "category": category,
+            "difficulty": route_decision.difficulty.value,
+            "difficulty_score": route_decision.difficulty_score,
+            "consensus_score": consensus_score,
+            "results": reasoning_eval.synthesis,
+            "reflection_repairs": reasoning_eval.error_corrections,
+            "execution_timeline": execution_timeline,
+            "working_memory": working_mem.summary(),
+            "synapse_telemetry": self.synapse_bus.get_telemetry(),
+            "hardware_telemetry": mem_stats,
+            "total_latency_ms": round(total_elapsed_ms, 2)
+        }
 
 
     def process_stream(self, prompt: str, task_id: Optional[str] = None, session_id: Optional[str] = None):
@@ -443,88 +470,109 @@ class NeuralCore:
         Yields stage transition events, token streams, and final synthesis payload.
         """
         task_id = task_id or str(uuid.uuid4())
+        working_mem = WorkingMemory(task_id=task_id)
         start_time = time.perf_counter()
+        execution_timeline: List[Dict[str, Any]] = []
 
-        # Stage 1: Reflex & Security Screening
-        t0 = time.perf_counter()
-        reflex_res = self.reflex_neuron.run({"prompt": prompt})
-        t_reflex = round((time.perf_counter() - t0) * 1000, 2)
-        category = reflex_res["result"].get("category", "GENERAL")
-        is_blocked = (category == "BLOCKED")
-
-        yield {
-            "event": "stage",
-            "stage": "Reflex Screening & Security",
-            "neuron": self.reflex_neuron.neuron_id,
-            "state": "blocked" if is_blocked else "completed",
-            "duration_ms": t_reflex,
-            "output": reflex_res["result"]
-        }
-
-        if is_blocked:
-            self.total_blocked_tasks += 1
-            total_elapsed_ms = (time.perf_counter() - start_time) * 1000
-            yield {
-                "event": "done",
-                "task_id": task_id,
-                "session_id": session_id,
-                "status": "BLOCKED",
-                "reason": reflex_res["result"].get("reason"),
-                "results": {"blocked": True, "reason": reflex_res["result"].get("reason")},
-                "total_latency_ms": round(total_elapsed_ms, 2),
-                "response_markdown": f"**Execution Blocked by Safety Guardrail**\n\nReason: {reflex_res['result'].get('reason')}"
-            }
-            return
-
-        # Stage 2: Adaptive Routing
-        t0 = time.perf_counter()
-        route_decision = self.router.route(prompt, category)
-        t_route = round((time.perf_counter() - t0) * 1000, 2)
-
-        yield {
-            "event": "stage",
-            "stage": "Adaptive Neural Routing",
-            "neuron": "adaptive_router",
-            "state": "completed",
-            "duration_ms": t_route,
-            "output": {
-                "difficulty": route_decision.difficulty.value,
-                "difficulty_score": route_decision.difficulty_score,
-                "required_neurons": route_decision.required_neurons,
-                "required_tools": route_decision.required_tools
-            }
-        }
-
-        # Stage 3: Memory Retrieval
-        t0 = time.perf_counter()
-        relevant_experiences = self.memory.retrieve(prompt, limit=2)
-        t_mem = round((time.perf_counter() - t0) * 1000, 2)
-
-        yield {
-            "event": "stage",
-            "stage": "4-Tier Memory Retrieval",
-            "neuron": "memory_hierarchy",
-            "state": "completed",
-            "duration_ms": t_mem,
-            "output": {"retrieved_memories": len(relevant_experiences)}
-        }
-
-        # Stage 4: Cognitive Planning if required
-        if route_decision.requires_planning:
+        with self.hardware.memory_tracer(label=f"task_{task_id[:8]}") as mem_stats:
+            # Stage 1: Reflex & Security Screening
             t0 = time.perf_counter()
-            planner_res = self.planner_neuron.run({"prompt": prompt, "category": category})
-            t_plan = round((time.perf_counter() - t0) * 1000, 2)
-            yield {
-                "event": "stage",
-                "stage": "Cognitive Planning",
-                "neuron": self.planner_neuron.neuron_id,
-                "state": "completed",
-                "duration_ms": t_plan,
-                "output": planner_res["result"]
-            }
+            reflex_res = self.reflex_neuron.run({"prompt": prompt})
+            t_reflex = round((time.perf_counter() - t0) * 1000, 2)
+            category = reflex_res["result"].get("category", "GENERAL")
+            is_blocked = (category == "BLOCKED")
 
-        # Execute standard pipeline to obtain full verified results
-        final_result = self.process(prompt, task_id=task_id, session_id=session_id)
+            reflex_stage = {
+                "stage": "Reflex Screening & Security",
+                "neuron": self.reflex_neuron.neuron_id,
+                "state": "blocked" if is_blocked else "completed",
+                "duration_ms": t_reflex,
+                "output": reflex_res["result"]
+            }
+            execution_timeline.append(reflex_stage)
+            yield {"event": "stage", **reflex_stage}
+
+            if is_blocked:
+                self.total_blocked_tasks += 1
+                total_elapsed_ms = (time.perf_counter() - start_time) * 1000
+                self.task_latencies.append(total_elapsed_ms)
+                yield {
+                    "event": "done",
+                    "task_id": task_id,
+                    "session_id": session_id,
+                    "status": "BLOCKED",
+                    "reason": reflex_res["result"].get("reason"),
+                    "results": {"blocked": True, "reason": reflex_res["result"].get("reason")},
+                    "total_latency_ms": round(total_elapsed_ms, 2),
+                    "response_markdown": f"**Execution Blocked by Safety Guardrail**\n\nReason: {reflex_res['result'].get('reason')}"
+                }
+                return
+
+            # Stage 2: Adaptive Routing
+            t0 = time.perf_counter()
+            route_decision = self.router.route(prompt, category)
+            t_route = round((time.perf_counter() - t0) * 1000, 2)
+
+            route_stage = {
+                "stage": "Adaptive Neural Routing",
+                "neuron": "adaptive_router",
+                "state": "completed",
+                "duration_ms": t_route,
+                "output": {
+                    "difficulty": route_decision.difficulty.value,
+                    "difficulty_score": route_decision.difficulty_score,
+                    "required_neurons": route_decision.required_neurons,
+                    "required_tools": route_decision.required_tools
+                }
+            }
+            execution_timeline.append(route_stage)
+            yield {"event": "stage", **route_stage}
+
+            # Stage 3: Memory Retrieval
+            t0 = time.perf_counter()
+            relevant_experiences = self.memory.retrieve(prompt, limit=2)
+            t_mem = round((time.perf_counter() - t0) * 1000, 2)
+            working_mem.set_state("retrieved_memory", relevant_experiences)
+
+            mem_stage = {
+                "stage": "4-Tier Memory Retrieval",
+                "neuron": "memory_hierarchy",
+                "state": "completed",
+                "duration_ms": t_mem,
+                "output": {"retrieved_memories": len(relevant_experiences)}
+            }
+            execution_timeline.append(mem_stage)
+            yield {"event": "stage", **mem_stage}
+
+            # Stage 4: Cognitive Planning if required
+            planner_res = None
+            if route_decision.requires_planning:
+                t0 = time.perf_counter()
+                planner_res = self.planner_neuron.run({"prompt": prompt, "category": category})
+                t_plan = round((time.perf_counter() - t0) * 1000, 2)
+                plan_stage = {
+                    "stage": "Cognitive Planning",
+                    "neuron": self.planner_neuron.neuron_id,
+                    "state": "completed",
+                    "duration_ms": t_plan,
+                    "output": planner_res["result"]
+                }
+                execution_timeline.append(plan_stage)
+                yield {"event": "stage", **plan_stage}
+
+            # Execute Stages 5-8 once using the already-computed routing/memory/plan state
+            final_result = self._execute_after_planning(
+                prompt=prompt,
+                task_id=task_id,
+                session_id=session_id,
+                category=category,
+                route_decision=route_decision,
+                working_mem=working_mem,
+                planner_res=planner_res,
+                execution_timeline=execution_timeline,
+                start_time=start_time,
+                mem_stats=mem_stats,
+            )
 
         # Stream reasoning / explanation tokens
         reasoning_text = ""

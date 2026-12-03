@@ -412,7 +412,6 @@ class ModelRunner:
 
         # 5. General reasoning / conceptual inquiry
         return (
-            f"### GliaCore Collective Intelligence Analysis\n\n"
             "### GliaCore Collective Intelligence Analysis\n\n"
             f"**Query Received:** *{prompt.strip()}*\n\n"
             "**Neural-Symbolic Synthesis:**\n"

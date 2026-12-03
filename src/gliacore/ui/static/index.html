@@ -706,22 +706,22 @@
       const row = document.createElement('div');
       row.className = 'message-row';
       const statusClass = (data.status === 'SUCCESS') ? 'success' : (data.status === 'BLOCKED' ? 'blocked' : 'warning');
-      const diffTag = data.difficulty ? `<span class="tag-difficulty">Difficulty: ${data.difficulty.toUpperCase()}</span>` : '';
+      const diffTag = data.difficulty ? `<span class="tag-difficulty">Difficulty: ${escapeHtml(String(data.difficulty).toUpperCase())}</span>` : '';
 
       row.innerHTML = `
         <div class="avatar neuron" style="background:linear-gradient(135deg, #00e5ff, #7b2cbf);">G</div>
         <div class="message-bubble">
           <div class="msg-meta-bar">
-            <span class="tag-status ${statusClass}">${data.status}</span>
+            <span class="tag-status ${statusClass}">${escapeHtml(data.status)}</span>
             ${diffTag}
-            <span class="tag-consensus">Consensus: ${data.consensus_score}</span>
-            <span style="color:var(--text-muted);">Category: ${data.category || 'GENERAL'}</span>
+            <span class="tag-consensus">Consensus: ${escapeHtml(data.consensus_score)}</span>
+            <span style="color:var(--text-muted);">Category: ${escapeHtml(data.category || 'GENERAL')}</span>
           </div>
           <div class="msg-content">${formatMarkdown(data.response_markdown)}</div>
           <div class="msg-footer">
-            <span>Latency: ${data.total_latency_ms} ms</span>
-            <span>VRAM: ${data.hardware_telemetry?.peak_vram_mb || 0} MB</span>
-            <span>Task ID: ${data.task_id.substring(0, 8)}</span>
+            <span>Latency: ${escapeHtml(data.total_latency_ms)} ms</span>
+            <span>VRAM: ${escapeHtml(data.hardware_telemetry?.peak_vram_mb || 0)} MB</span>
+            <span>Task ID: ${escapeHtml(String(data.task_id || '').substring(0, 8))}</span>
           </div>
         </div>
       `;
@@ -763,9 +763,9 @@
           <div class="timeline-body">
             <div class="timeline-header">
               <span>${escapeHtml(item.stage)}</span>
-              <span class="timeline-duration">${item.duration_ms} ms</span>
+              <span class="timeline-duration">${escapeHtml(item.duration_ms)} ms</span>
             </div>
-            <div class="timeline-meta">Neuron: <code>${item.neuron}</code> | State: <strong>${item.state}</strong></div>
+            <div class="timeline-meta">Neuron: <code>${escapeHtml(item.neuron)}</code> | State: <strong>${escapeHtml(item.state)}</strong></div>
           </div>
         `;
         timelineContainer.appendChild(div);
@@ -785,7 +785,14 @@
         .replace(/\n/g, '<br>');
     }
 
-    function escapeHtml(str) { return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
 
     // Telemetry Polling
     async function fetchTelemetry() {
@@ -826,12 +833,13 @@
           card.className = 'item-card';
           card.innerHTML = `
             <div class="item-card-header">
-              <span>[${m.tier.toUpperCase()}] ${escapeHtml(m.title)}</span>
-              <button class="btn-copy-code" style="position:static;" onclick="deleteMemory('${m.memory_id}')">Del</button>
+              <span>[${escapeHtml(String(m.tier || '').toUpperCase())}] ${escapeHtml(m.title)}</span>
+              <button class="btn-copy-code" style="position:static;" type="button">Del</button>
             </div>
-            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(m.content.substring(0, 150))}...</div>
-            <div style="font-size:10px; color:#64748b; margin-top:4px;">Reliability: ${m.reliability} | Accesses: ${m.access_count}</div>
+            <div style="font-size:11px; color:var(--text-muted);">${escapeHtml(String(m.content || '').substring(0, 150))}...</div>
+            <div style="font-size:10px; color:#64748b; margin-top:4px;">Reliability: ${escapeHtml(m.reliability)} | Accesses: ${escapeHtml(m.access_count)}</div>
           `;
+          card.querySelector('button').addEventListener('click', () => deleteMemory(m.memory_id));
           container.appendChild(card);
         });
       } catch (e) {}
@@ -900,7 +908,7 @@
         const d = document.createElement('div');
         d.style.fontSize = '11px';
         d.style.marginBottom = '4px';
-        d.innerHTML = `<strong>Step ${s.step_id}:</strong> ${s.name} [<em>${s.state}</em>] (${s.duration_ms} ms)`;
+        d.innerHTML = `<strong>Step ${escapeHtml(s.step_id)}:</strong> ${escapeHtml(s.name)} [<em>${escapeHtml(s.state)}</em>] (${escapeHtml(s.duration_ms)} ms)`;
         stepsList.appendChild(d);
       });
     }

@@ -51,6 +51,8 @@ class GliaCoreServer:
         # MCP and Schema Endpoints
         self.app.router.add_post("/api/mcp", self.handle_mcp_jsonrpc)
         self.app.router.add_get("/api/mcp/tools", self.handle_mcp_tools)
+        self.app.router.add_get("/api/tools", self.handle_tools_list)
+        self.app.router.add_post("/api/tools/execute", self.handle_tool_execute)
         self.app.router.add_post("/api/schema/validate", self.handle_schema_validate)
         self.app.router.add_post("/api/schema/repair", self.handle_schema_repair)
 
@@ -76,21 +78,29 @@ class GliaCoreServer:
             content = f.read()
         return web.Response(text=content, content_type="text/html")
 
+    async def _parse_json_body(self, request: web.Request, *, require_object: bool = True):
+        """Parse JSON request body and ensure it is a dict when required."""
+        body = await request.json()
+        if require_object and not isinstance(body, dict):
+            raise ValueError("JSON body must be an object")
+        return body
+
     async def handle_chat(self, request: web.Request) -> web.Response:
         """Execute task through NeuralCore."""
         try:
-            body = await request.json()
+            body = await self._parse_json_body(request)
         except Exception:
             return web.json_response({"error": "Invalid JSON body"}, status=400)
 
-        prompt = body.get("prompt", "").strip()
-        if not prompt:
+        raw_prompt = body.get("prompt")
+        if not isinstance(raw_prompt, str) or not raw_prompt.strip():
             return web.json_response({"error": "Prompt cannot be empty"}, status=400)
+        prompt = raw_prompt.strip()
 
         session_id = body.get("session_id", "default")
 
         # Run NeuralCore processing in thread pool to avoid blocking async event loop
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         res = await loop.run_in_executor(None, self.core.process, prompt, None, session_id)
 
         # Synthesize user-facing response message from results
@@ -172,38 +182,25 @@ class GliaCoreServer:
     async def handle_model_load(self, request: web.Request) -> web.Response:
         """Load a foundation model into memory."""
         try:
-            body = await request.json()
+            body = await self._parse_json_body(request)
         except Exception:
             body = {}
         model_key = body.get("model", "qwen-0.5b")
         force_cpu = body.get("force_cpu", False)
-        
-        loop = asyncio.get_event_loop()
+
+        loop = asyncio.get_running_loop()
         res = await loop.run_in_executor(None, self.core.model_runner.load_model, model_key, force_cpu)
         return web.json_response(res)
 
     async def handle_model_unload(self, request: web.Request) -> web.Response:
         """Unload active foundation model and purge VRAM."""
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         res = await loop.run_in_executor(None, self.core.model_runner.unload_model)
         return web.json_response(res)
 
     async def handle_history(self, request: web.Request) -> web.Response:
         """Fetch past task history."""
-        cursor = self.core.storage.conn.execute(
-            "SELECT task_id, prompt, category, verification_status, latency_ms, created_at FROM task_history ORDER BY created_at DESC LIMIT 50"
-        )
-        rows = [
-            {
-                "task_id": r[0],
-                "prompt": r[1],
-                "category": r[2],
-                "status": r[3],
-                "latency_ms": r[4],
-                "created_at": r[5]
-            }
-            for r in cursor.fetchall()
-        ]
+        rows = self.core.storage.get_task_history(limit=50)
         return web.json_response({"history": rows, "count": len(rows)})
 
     # =========================================================================
@@ -307,13 +304,14 @@ class GliaCoreServer:
     async def handle_chat_stream(self, request: web.Request) -> web.StreamResponse:
         """Stream token generation and pipeline stages using Server-Sent Events (SSE)."""
         try:
-            body = await request.json()
+            body = await self._parse_json_body(request)
         except Exception:
             return web.json_response({"error": "Invalid JSON body"}, status=400)
 
-        prompt = body.get("prompt", "").strip()
-        if not prompt:
+        raw_prompt = body.get("prompt")
+        if not isinstance(raw_prompt, str) or not raw_prompt.strip():
             return web.json_response({"error": "Prompt cannot be empty"}, status=400)
+        prompt = raw_prompt.strip()
 
         session_id = body.get("session_id", "default")
 
@@ -343,13 +341,16 @@ class GliaCoreServer:
         worker_th = threading.Thread(target=stream_worker, daemon=True)
         worker_th.start()
 
-        while True:
-            event = await event_queue.get()
-            if event is None:
-                break
-            event_type = event.get("event", "message")
-            payload = json.dumps(event)
-            await response.write(f"event: {event_type}\ndata: {payload}\n\n".encode("utf-8"))
+        try:
+            while True:
+                event = await event_queue.get()
+                if event is None:
+                    break
+                event_type = event.get("event", "message")
+                payload = json.dumps(event)
+                await response.write(f"event: {event_type}\ndata: {payload}\n\n".encode("utf-8"))
+        except (ConnectionResetError, asyncio.CancelledError):
+            pass
 
         return response
 
@@ -379,13 +380,17 @@ class GliaCoreServer:
     async def handle_tool_execute(self, request: web.Request) -> web.Response:
         """Execute a tool dynamically via ToolRegistry."""
         try:
-            body = await request.json()
+            body = await self._parse_json_body(request)
         except Exception:
             return web.json_response({"error": "Invalid JSON"}, status=400)
         tool_name = body.get("name")
-        args = body.get("arguments", {})
-        if not tool_name:
+        args = body.get("arguments")
+        if args is None:
+            args = {}
+        if not isinstance(tool_name, str) or not tool_name:
             return web.json_response({"error": "Tool name is required"}, status=400)
+        if not isinstance(args, dict):
+            return web.json_response({"error": "Tool arguments must be an object"}, status=400)
         loop = asyncio.get_running_loop()
         res = await loop.run_in_executor(None, self.core.execute_tool, tool_name, args)
         return web.json_response(res)
@@ -393,21 +398,25 @@ class GliaCoreServer:
     async def handle_schema_validate(self, request: web.Request) -> web.Response:
         """Validate JSON data against a provided schema."""
         try:
-            body = await request.json()
+            body = await self._parse_json_body(request)
         except Exception:
             return web.json_response({"error": "Invalid JSON"}, status=400)
         data = body.get("data")
         schema = body.get("schema", {})
+        if not isinstance(schema, dict):
+            return web.json_response({"error": "Schema must be an object"}, status=400)
         valid, errors = SchemaValidator.validate(data, schema)
         return web.json_response({"valid": valid, "errors": errors})
 
     async def handle_schema_repair(self, request: web.Request) -> web.Response:
         """Parse and repair malformed JSON strings."""
         try:
-            body = await request.json()
+            body = await self._parse_json_body(request)
         except Exception:
             return web.json_response({"error": "Invalid JSON"}, status=400)
         raw_text = body.get("text", "")
+        if not isinstance(raw_text, str):
+            return web.json_response({"error": "Text must be a string"}, status=400)
         success, parsed, message = JSONExtractor.parse_and_repair(raw_text)
         return web.json_response({"success": success, "parsed": parsed, "message": message})
 

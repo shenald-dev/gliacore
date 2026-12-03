@@ -170,6 +170,12 @@ class ToolRegistry:
                 "error": f"Tool '{name}' is not registered in GliaCore ToolRegistry."
             }
 
+        if not isinstance(arguments, dict):
+            return {
+                "success": False,
+                "error": f"Arguments for tool '{name}' must be a dictionary."
+            }
+
         # Check required properties
         required = tool.parameters_schema.get("required", [])
         for req in required:

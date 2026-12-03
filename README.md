@@ -15,7 +15,7 @@
     </a>
     &nbsp;
     <a href="https://github.com/shenald-dev/gliacore/releases">
-      <img src="https://img.shields.io/badge/release-v0.4.0-00d4ff?style=for-the-badge&logo=github&logoColor=white&labelColor=030712" alt="Release v0.3.0" />
+      <img src="https://img.shields.io/badge/release-v0.4.0-00d4ff?style=for-the-badge&logo=github&logoColor=white&labelColor=030712" alt="Release v0.4.0" />
     </a>
     &nbsp;
     <a href="LICENSE">

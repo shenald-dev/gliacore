@@ -51,6 +51,10 @@ neuron = "gliacore.ui.server:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+gliacore = ["ui/static/*"]
+neuron = ["ui/static/*"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

@@ -5,6 +5,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ---
 
+## [Unreleased]
+
+### Security & Hardening
+- **Safe Math Expression Parsing:** Replaced `sympy.sympify()` with AST-validated `parse_expr()` using restricted globals/locals in `gliacore.tools.math_engine.MathEngine` (and `neuron.tools.math_engine`) to block arbitrary Python code execution.
+- **Web UI XSS Hardening:** Updated `escapeHtml` and template rendering in `src/gliacore/ui/static/index.html` to escape quotes/identifiers and replace inline `onclick` string interpolation with `addEventListener`.
+
+### Fixed
+- **REST Tool Routes:** Registered missing `/api/tools` and `/api/tools/execute` routes in `GliaCoreServer._setup_routes()`.
+- **Streaming Pipeline Deduplication:** Refactored `GliaCore.process_stream()` to share post-planning execution with `GliaCore.process()`, eliminating duplicate reflex, routing, memory, and planner invocations per streamed request.
+- **Server Request Validation & Thread Safety:** Added dict/type validation on REST and MCP JSON payloads, thread-safe `KnowledgeStorage.get_task_history()`, graceful SSE client disconnect handling, and `asyncio.get_running_loop()` usage.
+- **Package Data:** Included `ui/static/*` assets in `pyproject.toml` `[tool.setuptools.package-data]` so built wheels ship the Studio frontend.
+
+---
+
 ## [0.4.0] — 2026-11-05 (Model Context Protocol Gateway & Token Streaming Evolution)
 
 ### Model Context Protocol (MCP) Subsystem

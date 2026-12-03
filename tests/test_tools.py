@@ -55,3 +55,47 @@ print(f"Output: {result}")
     assert res["success"] is True
     assert "Output: 42" in res["stdout"]
     assert "result" in res["locals_keys"]
+
+
+def test_math_engine_blocks_code_execution():
+    """Verify MathEngine rejects arbitrary Python code injection payloads."""
+    engine = MathEngine()
+    payloads = [
+        "__import__('os').system('echo pwned')",
+        "__import__('math').sqrt(16)",
+        "open('pyproject.toml').read()",
+        "(1).__class__.__base__.__subclasses__()",
+        "eval('1 + 1')",
+    ]
+    for payload in payloads:
+        res_eval = engine.evaluate_expression(payload)
+        assert res_eval["success"] is False
+
+        res_solve = engine.solve_equation(payload)
+        assert res_solve["success"] is False
+
+        res_eq = engine.verify_equality(payload, "0")
+        assert res_eq["success"] is False
+
+    bad_var = engine.solve_equation("x - 1 = 0", var_str="__import__")
+    assert bad_var["success"] is False
+
+
+def test_math_engine_valid_symbolic_and_trig():
+    """Verify MathEngine still supports ^ power syntax, Eq(), functions, and equality checks."""
+    engine = MathEngine()
+    poly = engine.solve_equation("3*x^2 - 12 = 0")
+    assert poly["success"] is True
+    assert sorted(poly["solutions"]) == ["-2", "2"]
+
+    eq_res = engine.solve_equation("Eq(2*x + 10, 24)")
+    assert eq_res["success"] is True
+    assert eq_res["solutions"] == ["7"]
+
+    trig = engine.evaluate_expression("sin(pi/2) + sqrt(16)")
+    assert trig["success"] is True
+    assert trig["numeric"] == 5.0
+
+    verif = engine.verify_equality("2*(x + 1)", "2*x + 2")
+    assert verif["success"] is True
+    assert verif["is_equal"] is True
